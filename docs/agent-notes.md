@@ -19,6 +19,7 @@ Droplet is s-1vcpu-2gb (2 GB RAM, no swap) since 2026-10-23. On the old size the
 - Pre-existing: `TestLevelCommentsCRUDInbox` fails on main (404); gofmt flags manrocket_levels.go.
 - Game ingest: `/v1/manrocket/{events,crash,bugreport}` and `/v1/launchlaser1/{events,crash}` share `withIngestCORS` (itch origins), per-IP rate limit, comma-separated key lists, event_type `^[a-z0-9_.:-]{1,64}$`, 8 KB payload per event, daily caps per UTC day (in memory, reset on restart).
 - LL1-TEL-2: launchlaser1_* rows older than 24 months are purged at startup and daily (log line `launchlaser1 retention purge`).
+- Game-keyed ingest (branch feat/unified-game-id-schema, not deployed): `/v1/games/{game_id}/{events,crash,bugreport}` over a closed registry in game_ingest.go; legacy ManRocket/LL1 routes are aliases of it; unified `game_*` tables plus `backfill <game_id>` subcommand. Proposal: _AgentShare/artifacts/cynthion-telemetry-unified-schema-proposal.md.
 - Container logs (they hold client IPs) rotate via compose: json-file, 10m x 5.
 
 ## Log

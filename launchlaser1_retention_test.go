@@ -19,16 +19,16 @@ func TestLaunchLaser1RetentionPurgesOnlyOldLL1Rows(t *testing.T) {
 	recent := now.UnixMilli() - 1000
 	c := Crash{InstallID: "i", ErrorSummary: "boom"}
 	for _, at := range []int64{old, edge, recent} {
-		if _, err := s.store.insertLaunchLaser1Events(ctx, sampleBatch(2), at); err != nil {
+		if _, err := s.store.insertGameEvents(ctx, gameLaunchLaser1, sampleBatch(2), at); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.store.insertLaunchLaser1Crash(ctx, c, at); err != nil {
+		if _, err := s.store.insertGameCrash(ctx, gameLaunchLaser1, c, at); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.store.insertManRocketEvents(ctx, sampleBatch(2), at); err != nil {
+		if _, err := s.store.insertGameEvents(ctx, gameManRocket, sampleBatch(2), at); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.store.insertManRocketCrash(ctx, c, at); err != nil {
+		if _, err := s.store.insertGameCrash(ctx, gameManRocket, c, at); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.store.insertEvents(ctx, sampleBatch(2), at); err != nil {
@@ -42,7 +42,7 @@ func TestLaunchLaser1RetentionPurgesOnlyOldLL1Rows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n["launchlaser1_events"] != 2 || n["launchlaser1_crashes"] != 1 || len(n) != 2 {
+	if n["launchlaser1_events"] != 2 || n["launchlaser1_crashes"] != 1 || len(n) != 4 {
 		t.Fatalf("deleted=%v", n)
 	}
 	want := map[string]int{

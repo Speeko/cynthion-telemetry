@@ -6,6 +6,8 @@
 // ManRocket is game-scoped on POST /v1/manrocket/events, /v1/manrocket/crash,
 // and /v1/manrocket/bugreport (MANROCKET_INGEST_API_KEY, manrocket_* tables).
 // See manrocket_ingest.go. Public ManRocket community routes are separate.
+// Every game, Cynthion included, can also use the game-keyed routes
+// POST /v1/games/{game_id}/{events,crash,bugreport}; see game_ingest.go.
 // Launch Laser 1 is game-scoped on POST /v1/launchlaser1/events and
 // /v1/launchlaser1/crash (LAUNCHLASER1_INGEST_API_KEY, launchlaser1_* tables).
 // See launchlaser1_ingest.go.
@@ -241,6 +243,9 @@ func openStore(path string) (*Store, error) {
 	if err := st.ensureLaunchLaser1IngestSchema(); err != nil {
 		return nil, fmt.Errorf("launchlaser1 ingest schema: %w", err)
 	}
+	if err := st.ensureGameIngestSchema(); err != nil {
+		return nil, fmt.Errorf("game ingest schema: %w", err)
+	}
 	if err := st.ensureManRocketLevelPlaySchema(); err != nil {
 		return nil, fmt.Errorf("manrocket level play schema: %w", err)
 	}
@@ -452,6 +457,8 @@ type server struct {
 	limiter         *ipLimiter
 	bugReportDir    string
 	manrocketBugDir string
+	gameBugRoot     string               // data/game_bugreports, one subdir per unified game
+	games           map[string]*gameSpec // nil means defaultGameRegistry
 	dailyOnce       sync.Once
 	dailyCaps       *dailyCounter
 }
@@ -615,9 +622,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("/v1/events", s.withRateLimit(s.withAuth(s.ingestEvents)))
 	mux.HandleFunc("/v1/crash", s.withRateLimit(s.withAuth(s.ingestCrash)))
 	mux.HandleFunc("/v1/bugreport", s.withRateLimit(s.withAuth(s.ingestBugReport)))
-	mux.HandleFunc("/v1/manrocket/events", withIngestCORS(s.withRateLimit(s.withManRocketAuth(s.ingestManRocketEvents))))
-	mux.HandleFunc("/v1/manrocket/crash", withIngestCORS(s.withRateLimit(s.withManRocketAuth(s.ingestManRocketCrash))))
-	mux.HandleFunc("/v1/manrocket/bugreport", withIngestCORS(s.withRateLimit(s.withManRocketAuth(s.ingestManRocketBugReport))))
+	if s.games == nil {
+		s.games = defaultGameRegistry()
+	}
+	mux.HandleFunc("/v1/games/{game_id}/{kind}", withIngestCORS(s.withRateLimit(s.gameIngestRoute)))
+	mux.HandleFunc("/v1/manrocket/events", withIngestCORS(s.withRateLimit(s.gameIngest("manrocket", kindEvents))))
+	mux.HandleFunc("/v1/manrocket/crash", withIngestCORS(s.withRateLimit(s.gameIngest("manrocket", kindCrash))))
+	mux.HandleFunc("/v1/manrocket/bugreport", withIngestCORS(s.withRateLimit(s.gameIngest("manrocket", kindBugReport))))
 	mux.HandleFunc("/v1/leaderboard/", s.withCORS(s.withRateLimit(s.leaderboard)))
 	mux.HandleFunc("/v1/leaderboard", s.withCORS(s.withRateLimit(s.leaderboard)))
 	mux.HandleFunc("/v1/manrocket/levels/", s.withCORS(s.withRateLimit(s.manrocketLevels)))
@@ -631,14 +642,23 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("/v1/manrocket/names/", s.withCORS(s.withRateLimit(s.manrocketNames)))
 	mux.HandleFunc("/v1/manrocket/feedback", s.withCORS(s.withRateLimit(s.manrocketFeedback)))
 	// Launch Laser 1 keyed ingest (write-only key, events + crash only).
-	mux.HandleFunc("/v1/launchlaser1/events", withIngestCORS(s.withRateLimit(s.withLaunchLaser1Auth(s.ingestLaunchLaser1Events))))
-	mux.HandleFunc("/v1/launchlaser1/crash", withIngestCORS(s.withRateLimit(s.withLaunchLaser1Auth(s.ingestLaunchLaser1Crash))))
+	mux.HandleFunc("/v1/launchlaser1/events", withIngestCORS(s.withRateLimit(s.gameIngest("launchlaser1", kindEvents))))
+	mux.HandleFunc("/v1/launchlaser1/crash", withIngestCORS(s.withRateLimit(s.gameIngest("launchlaser1", kindCrash))))
 	return s.withLog(mux)
 }
 
 // ------------- main -------------
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "backfill" {
+		if len(os.Args) != 3 {
+			log.Fatal("usage: cynthion-telemetry backfill <game_id>  (uses DB_PATH)")
+		}
+		if err := runBackfill(context.Background(), envOr("DB_PATH", "/data/events.db"), os.Args[2], os.Stdout); err != nil {
+			log.Fatalf("backfill: %v", err)
+		}
+		return
+	}
 	cfg := loadConfig()
 	store, err := openStore(cfg.DBPath)
 	if err != nil {
@@ -661,6 +681,7 @@ func main() {
 		limiter:         newIPLimiter(2, 20), // 2 req/sec/IP sustained, burst 20
 		bugReportDir:    bugReportDir,
 		manrocketBugDir: manrocketBugDir,
+		gameBugRoot:     filepath.Join(filepath.Dir(cfg.DBPath), unifiedGameTables.bugDir),
 	}
 
 	srv := &http.Server{

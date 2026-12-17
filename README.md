@@ -34,6 +34,15 @@ Cynthion uses the unprefixed `/v1/events`, `/v1/crash`, and `/v1/bugreport` path
 | POST | `/v1/manrocket/bugreport` | `X-API-Key` (`MANROCKET_INGEST_API_KEY`) | ManRocket bug report (zip upload) |
 | POST | `/v1/launchlaser1/events` | `X-API-Key` (`LAUNCHLASER1_INGEST_API_KEY`) | batched Launch Laser 1 events (`launchlaser1_events`) |
 | POST | `/v1/launchlaser1/crash` | `X-API-Key` (`LAUNCHLASER1_INGEST_API_KEY`) | Launch Laser 1 crash + log upload (`launchlaser1_crashes`) |
+| POST | `/v1/games/{game_id}/events` | that game's key | game-keyed events (same body as `/v1/events`) |
+| POST | `/v1/games/{game_id}/crash` | that game's key | game-keyed crash (same body as `/v1/crash`) |
+| POST | `/v1/games/{game_id}/bugreport` | that game's key | game-keyed bug report (same fields as `/v1/bugreport`) |
+
+### Game-keyed ingest (`/v1/games/{game_id}/...`)
+
+`game_ingest.go` holds the closed game registry: `cynthion` (`INGEST_API_KEY`), `manrocket` (`MANROCKET_INGEST_API_KEY`) and `launchlaser1` (`LAUNCHLASER1_INGEST_API_KEY`, events + crash only). A key only opens its own game; unknown games or kinds return 404. These routes always apply the hardened rules in `ingest_hardening.go` and the ingest CORS allowlist, Cynthion included.
+
+The three existing games keep their per-game tables, so `/v1/manrocket/*`, `/v1/launchlaser1/*` and `/v1/games/<same game>/*` write the same rows. New games use `game_events`, `game_crashes` and `game_bugreports` (keyed by `game_id`, zips under `data/game_bugreports/<game_id>/`). To move an existing game onto those tables: back up the DB, run `cynthion-telemetry backfill <game_id>` (idempotent via `(game_id, legacy_id)`), flip its registry entry to `unifiedGameTables`, deploy, then run the backfill once more.
 
 ### POST /v1/events
 
